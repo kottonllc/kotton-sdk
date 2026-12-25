@@ -1,0 +1,23 @@
+[package]
+name = "kotton-sdk"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+authors = ["Kotton LLC"]
+repository = "https://github.com/kottonllc/kotton-sdk"
+description = "The Kotton app kit: bindings, wrappers and a Dioxus renderer for apps that run as WebAssembly components."
+publish = false
+
+[features]
+# Build against `world desk` instead of `world app`. This grants nothing: the host links
+# the desk's interfaces only for the app the person designated, and any other component
+# importing one does not instantiate.
+desk = []
+# The Dioxus renderer, and the `app!` and `app_state!` macros. Its patches are JSON.
+dioxus = ["dep:dioxus", "dep:serde", "dep:serde_json"]
+
+[dependencies]
+wit-bindgen = "0.44"
+dioxus = { version = "0.6", default-features = false, features = ["macro", "html", "signals"], optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
