@@ -1,0 +1,8 @@
+[app]
+id      = "com.example.hello"
+name    = "hello"
+version = "0.1.0"
+# Kept running between calls, so it hears input.
+kind    = "long-lived"
+
+# What an app may reach is listed under [capabilities]. This one asks for nothing.

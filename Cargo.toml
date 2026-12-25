@@ -1,0 +1,3 @@
+[workspace]
+members = ["sdk", "examples/hello"]
+resolver = "2"
