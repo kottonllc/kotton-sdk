@@ -43,9 +43,8 @@ The contract's definition will live in
 [kottonllc/kotton](https://github.com/kottonllc/kotton), beside the sandbox host. A check
 will then hold this copy equal to it. That check does not exist yet.
 
-This copy is from commit `6f1d1d1` of kottonllc/kotton, the head of its
-[pull request 1138](https://github.com/kottonllc/kotton/pull/1138). Once that pull request
-lands, the merge commit will be named here instead.
+This copy is from commit `e79019e` of kottonllc/kotton, the merge of its
+[pull request 1138](https://github.com/kottonllc/kotton/pull/1138).
 
 ## Contributing
 
