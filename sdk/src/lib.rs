@@ -71,7 +71,7 @@ macro_rules! export_app {
 /// let Some(notes) = kotton_sdk::fs::preopens().into_iter().next() else {
 ///     return Ok(()); // granted no file access
 /// };
-/// let body = notes.read("todo.md")?;
+/// let body = kotton_sdk::fs::read_all(&notes, "todo.md", 64 * 1024)?;
 /// if notes.writable() {
 ///     notes.write("todo.md", &body)?;
 /// }
@@ -80,6 +80,182 @@ pub mod fs {
     pub use super::_generated::kotton::app::files::{preopens, DirEntry, Directory};
 
     use core::cell::RefCell;
+
+    /// The most bytes one [`Directory::read`] may ask for.
+    pub const READ_MAX: u32 = 4 * 1024 * 1024;
+
+    /// The most entries one [`Directory::list_entries`] may ask for.
+    pub const LIST_MAX: u32 = 1024;
+
+    /// The most bytes a path may be.
+    pub const PATH_MAX: usize = 4096;
+
+    /// Read the whole of the file at `path`, if it is at most `at_most` bytes.
+    ///
+    /// The file is read in ranges of up to [`READ_MAX`]. A larger file is an `Err`, and
+    /// no more than one byte past `at_most` is read to find that out. If the file changes
+    /// between ranges, the result can mix old and new bytes, and no error says so.
+    ///
+    /// A refusal from Kotton comes back as it was given and begins `over the limit: `;
+    /// the kit's own "larger than" error does not.
+    pub fn read_all(dir: &Directory, path: &str, at_most: u64) -> Result<Vec<u8>, String> {
+        read_ranges(at_most, |offset, length| dir.read(path, offset, length))
+    }
+
+    /// List every immediate child of the folder at `path`, in the order of the bytes of
+    /// their names.
+    ///
+    /// The folder is listed in pages of [`LIST_MAX`]. The result holds every entry, so
+    /// its size is the folder's, with no cap. If the folder changes meanwhile, no entry
+    /// comes twice, and a name made at or before the last one returned can be missed.
+    pub fn list_all(dir: &Directory, path: &str) -> Result<Vec<DirEntry>, String> {
+        list_pages(|after| dir.list_entries(path, after, LIST_MAX))
+    }
+
+    /// The loop of [`read_all`], over `read(offset, length)`.
+    fn read_ranges(
+        at_most: u64,
+        mut read: impl FnMut(u64, u32) -> Result<Vec<u8>, String>,
+    ) -> Result<Vec<u8>, String> {
+        let mut data = Vec::new();
+        loop {
+            let got = data.len() as u64;
+            // One byte more than is allowed tells a file at the cap from a larger one.
+            let length = (at_most - got).saturating_add(1).min(READ_MAX.into()) as u32;
+            let range = read(got, length)?;
+            let short = range.len() < length as usize;
+            if range.len() as u64 > at_most - got {
+                return Err(format!("the file is larger than {at_most} bytes"));
+            }
+            data.extend(range);
+            if short {
+                return Ok(data);
+            }
+        }
+    }
+
+    /// The loop of [`list_all`], over `page(after)`, each page of at most [`LIST_MAX`].
+    fn list_pages(
+        mut page: impl FnMut(Option<&str>) -> Result<Vec<DirEntry>, String>,
+    ) -> Result<Vec<DirEntry>, String> {
+        let mut entries: Vec<DirEntry> = Vec::new();
+        loop {
+            let next = page(entries.last().map(|e| e.name.as_str()))?;
+            let short = next.len() < LIST_MAX as usize;
+            entries.extend(next);
+            if short {
+                return Ok(entries);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// The `(offset, length)` of each range asked for, in order.
+        type Asked = Vec<(u64, u32)>;
+
+        /// Read a file of `size` bytes, giving the outcome and each range asked for.
+        fn read(size: usize, at_most: u64) -> (Result<Vec<u8>, String>, Asked) {
+            let file: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+            let mut asked = Vec::new();
+            let out = read_ranges(at_most, |offset, length| {
+                asked.push((offset, length));
+                let from = file.len().min(offset as usize);
+                let to = file.len().min(from + length as usize);
+                Ok(file[from..to].to_vec())
+            });
+            if let Ok(data) = &out {
+                assert!(*data == file, "the bytes read are not the file's");
+            }
+            (out, asked)
+        }
+
+        const CAP: u64 = READ_MAX as u64;
+
+        #[test]
+        fn a_file_of_one_range_takes_one_more_to_end() {
+            let (out, asked) = read(CAP as usize, u64::MAX);
+            assert!(out.is_ok());
+            assert_eq!(asked, [(0, READ_MAX), (CAP, READ_MAX)]);
+        }
+
+        #[test]
+        fn a_file_a_byte_over_one_range_is_read_in_two() {
+            let (out, asked) = read(CAP as usize + 1, u64::MAX);
+            assert!(out.is_ok());
+            assert_eq!(asked, [(0, READ_MAX), (CAP, READ_MAX)]);
+        }
+
+        #[test]
+        fn an_empty_file_is_read_once() {
+            let (out, asked) = read(0, 0);
+            assert_eq!(out, Ok(Vec::new()));
+            assert_eq!(asked, [(0, 1)]);
+        }
+
+        #[test]
+        fn a_file_of_exactly_at_most_is_read() {
+            let (out, asked) = read(10, 10);
+            assert!(out.is_ok());
+            assert_eq!(asked, [(0, 11)]);
+        }
+
+        #[test]
+        fn a_file_over_at_most_stops_without_a_further_read() {
+            let (out, asked) = read(3 * CAP as usize, 10);
+            assert!(out.is_err());
+            assert_eq!(asked, [(0, 11)]);
+
+            let (out, asked) = read(3 * CAP as usize, CAP);
+            assert!(out.is_err());
+            assert_eq!(asked, [(0, READ_MAX), (CAP, 1)]);
+        }
+
+        /// List a folder of `count` children, giving the outcome and each `after`.
+        fn list(count: usize) -> (Vec<String>, Vec<Option<String>>) {
+            let names: Vec<String> = (0..count).map(|i| format!("d/{i:05}")).collect();
+            let mut asked = Vec::new();
+            let out = list_pages(|after| {
+                asked.push(after.map(str::to_owned));
+                Ok(names
+                    .iter()
+                    .filter(|n| after.is_none_or(|a| n.as_str() > a))
+                    .take(LIST_MAX as usize)
+                    .map(|n| DirEntry {
+                        name: n.clone(),
+                        is_dir: false,
+                        size: 0,
+                        modified: None,
+                    })
+                    .collect())
+            });
+            let got: Vec<String> = out.unwrap().into_iter().map(|e| e.name).collect();
+            assert_eq!(got, names);
+            (got, asked)
+        }
+
+        #[test]
+        fn full_pages_are_followed_until_a_short_one() {
+            let page = LIST_MAX as usize;
+            let (got, asked) = list(2 * page + 1);
+            assert_eq!(
+                asked,
+                [
+                    None,
+                    Some(got[page - 1].clone()),
+                    Some(got[2 * page - 1].clone()),
+                ]
+            );
+        }
+
+        #[test]
+        fn an_empty_folder_is_listed_once() {
+            let (_, asked) = list(0);
+            assert_eq!(asked, [None]);
+        }
+    }
 
     thread_local! {
         /// The app's first granted root, kept because each `preopens()` call mints
