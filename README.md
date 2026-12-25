@@ -32,10 +32,10 @@ the compiler and the target, and `rustup` installs both.
 
 ## Checks
 
-`just lint` runs every check a pull request runs: the text rules in `scripts/hygiene.sh`,
+`just lint` runs every check but the sign-off, which its own workflow holds: the text rules in `scripts/hygiene.sh`,
 formatting, clippy, the tests, a build of the kit for `wasm32-wasip2`, and the sample.
 `just sample` builds the sample alone and checks that it is a component. Install `just`
-with `cargo install just --locked`.
+with `cargo install just --locked --version 1.60.0`.
 
 ## Where the contract is defined
 

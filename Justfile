@@ -1,7 +1,8 @@
-host := "x86_64-unknown-linux-gnu"
+# This machine's own triple.
+host := `rustc -vV | sed -n 's/^host: //p'`
 guest := "wasm32-wasip2"
 
-# Every check a pull request runs.
+# Every check but the sign-off, which its own workflow holds.
 lint: && sample
     scripts/hygiene.sh
     cargo fmt --all --check

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Holds the text of this repository to what a reader of it alone can follow: no ids from
-# another tracker, no names of the system's own programs, no history notes. Also holds
-# the contract to carry nothing that takes a secret from the person.
+# Refuses, in every file but the licence and the lockfile: record and tracker ids, sprint
+# numbers, dates and two history phrases, the names of certain host programs, numbered
+# articles and principles, and a phone, laptop or desktop named by its owner. Refuses, in
+# the contract, a list of words for a secret. It matches words, not meaning.
 #
 # A letter in brackets keeps a pattern from matching its own line here.
 set -euo pipefail
@@ -31,15 +32,15 @@ refuse() {
 }
 
 refuse "a record or tracker id" \
-    '\b([D]EC|[T]ASK|[I]DEA|[R]FC)-[a-z0-9]|(^|[^&[:alnum:]])#[0-9]+\b|[A]DVISORY\.md' "${files[@]}"
+    '\b([D]EC|[T]ASK|[I]DEA|[R]FC)-[a-z0-9]|(^|[^&[:alnum:]])#[0-9]+\b|\b[R]FC[ -]?[0-9]{4}|[A]DVISORY\.md' "${files[@]}"
 refuse "a sprint number" '\b[s]print [0-9]' "${files[@]}"
-refuse "a history note" '\b20[0-9]{2}-[0-9]{2}\b|\b[u]sed to\b|\b[p]reviously\b' "${files[@]}"
+refuse "a date or a history note" '\b20[0-9]{2}[-/][0-9]{1,2}\b|\b(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|oct(ober)?|nov(ember)?|dec(ember)?)\.?,? ([0-9]{1,2}(st|nd|rd|th)?,? )?20[0-9]{2}\b|\b[u]sed to\b|\b[p]reviously\b' "${files[@]}"
 refuse "a name of a host program or crate" \
     '\b([k]uid|[k]userd|[k]deviced|[k]vaultd|[k]inferd)\b|\b[c]ore/(app|wasm)\b|\b[k]otton-daemon\b' "${files[@]}"
 refuse "a numbered article or principle" '\b([A]rticle|[P]rinciple) ([0-9]+|[ivx]+)\b' "${files[@]}"
 refuse "a person's name on a device" "\b[a-z]+'s ([p]hone|[l]aptop|[d]esktop)\b" "${files[@]}"
-refuse "a function or word for taking a secret, in the contract" \
-    'create-identity|unlock|credential|passphrase' sdk/wit/*.wit
+refuse "a word for a secret, in the contract" \
+    'create-identity|unlock|credential|passphrase|password|\bpin\b|session[ -]token' sdk/wit/*.wit
 
 if [ "$failed" -eq 0 ]; then
     echo "hygiene: ${#files[@]} files clean"

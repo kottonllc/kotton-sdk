@@ -18,6 +18,10 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           commits="$(git rev-list "$BASE..$HEAD")"
+          if [ -z "$commits" ]; then
+            echo "no commits between $BASE and $HEAD"
+            exit 1
+          fi
           failed=0
           for commit in $commits; do
             author="$(git show -s --format='%an <%ae>' "$commit")"

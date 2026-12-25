@@ -242,9 +242,8 @@ interface apps {
 
   /// Open an installed app on something in particular.
   ///
-  /// `args` reaches the launched app as its `on-launch` arguments. The host drops
-  /// `"name"` and the keys it writes itself, listed on `on-launch`, and then
-  /// writes `"name"` from this call's `name`.
+  /// `args` reaches the launched app as its `on-launch` arguments. The host writes
+  /// `"name"` from this call's `name`, and drops a `"name"` found in `args`.
   ///
   /// `"path"` names a file in the person's own tree, and the host hands it on
   /// only from the desk, where the person picked the file. `on-launch` says what
@@ -315,8 +314,6 @@ interface layer-surface {
 interface identity {
   /// Why a verb below was refused.
   variant identity-error {
-    /// No identity exists on this device yet.
-    no-identity,
     /// This device holds more than one identity, so a verb that names none
     /// cannot tell which is meant.
     several-identities,
@@ -335,20 +332,19 @@ interface identity {
     registered-at: s64,
   }
 
-  /// Which identity this device holds. The answer is the same whether or not the
-  /// person is signed in.
+  /// Which identity this device holds.
   read-identity: func() -> result<identity, identity-error>;
 
   /// Change what this device calls the person. Empty clears the name.
   ///
   /// A name is trimmed, is at most 64 characters and holds no control character.
-  /// One that does not fit, or a call while the person is not signed in, is
-  /// refused as `daemon-error`.
+  /// One that does not fit is refused as `daemon-error`, and so is any call when
+  /// the session is locked.
   set-display-name: func(name: string) -> result<_, identity-error>;
 }
 
-/// The devices and browsers paired to this account: who may act as the person,
-/// and the verbs that revoke them.
+/// The devices and browsers paired to this account: who may act as the person.
+/// Every function here reads and none writes.
 interface devices {
   /// A device paired to this account.
   record paired-device {
@@ -369,10 +365,6 @@ interface devices {
   /// Every device paired to this account, oldest first.
   list-devices: func() -> result<list<paired-device>, string>;
 
-  /// Revoke a device's pairing, by DID. It takes effect at once; the device
-  /// cannot connect again without pairing again.
-  revoke-device: func(did: string) -> result<_, string>;
-
   /// A browser admitted for this person.
   record admitted-browser {
     /// The label given at admission, unique per person, e.g. "kitchen laptop".
@@ -385,10 +377,6 @@ interface devices {
 
   /// Every browser admitted for this person, oldest first.
   list-browsers: func() -> result<list<admitted-browser>, string>;
-
-  /// Revoke an admitted browser, by name. Its admission and its sessions end, and
-  /// an open connection is closed at once.
-  revoke-browser: func(name: string) -> result<_, string>;
 }
 
 /// The person's roots: what their data is divided into.
@@ -397,8 +385,6 @@ interface devices {
 /// the map of where their data lives, so only the desk reads it. An app addresses
 /// files through `files`.
 interface roots {
-  use files.{directory};
-
   /// How much of a root this device holds.
   enum residency {
     /// Every byte is on this device.
@@ -429,8 +415,6 @@ interface roots {
 
   /// One member of a root.
   record target-member {
-    /// The member's identifier.
-    aid: string,
     /// Whether this is the person whose device this is.
     is-you: bool,
   }
@@ -453,27 +437,7 @@ interface roots {
 
     /// Whether it is carried to those targets.
     kept: func() -> keeping;
-
-    /// Whether this root's tree is the one this app was handed through
-    /// `files.preopens`. Ask this rather than matching a name.
-    granted: func() -> bool;
-
-    /// A handle on this root's tree.
-    ///
-    /// The host decides per root whether the handle writes, and answers read-only
-    /// for every root today; ask `writable`. For the root `granted` is true of,
-    /// this is an error: that tree is reached through `files.preopens`.
-    tree: func() -> result<directory, string>;
   }
-
-  /// The generation at which the current version of `path` entered the history
-  /// log of the person's own tree, or `none` while it has not.
-  ///
-  /// `dir` is the handle `files.preopens` gave. A written file enters the log at
-  /// the next packing pass, so `none` means not yet. It says nothing about what
-  /// another device has received. A handle from `root.tree` keeps no log and
-  /// answers an error.
-  logged: func(dir: borrow<directory>, path: string) -> result<option<u64>, string>;
 
   /// Every root this person has, in the order their index holds them.
   ///
@@ -531,9 +495,6 @@ interface network {
   record operated-relay {
     /// The person's own name for it.
     name: string,
-    /// Its public key, 64 hex characters, or `none` for a relay that showed none
-    /// when it was enrolled.
-    key: option<string>,
     /// Where it was last found.
     address: string,
     /// The person's vaults and devices told to stand there, by name.
@@ -567,9 +528,9 @@ interface network {
 
 /// An ordinary app.
 ///
-/// `on-input`, `on-surface-error` and `on-terminate` reach only an instance the daemon keeps
-/// running between calls, which is what `kind = "long-lived"` in the manifest
-/// asks for.
+/// `on-input`, `on-surface-error` and `on-terminate` reach only an instance the
+/// daemon keeps running between calls, which is what `kind = "long-lived"` in the
+/// manifest asks for.
 world app {
   import surface;
   import files;
@@ -587,9 +548,6 @@ world app {
   ///                      for it under that name. Absent when there is no file or
   ///                      the grant could not be made
   ///   `"name"`         : the name the launching app passed, when it passed one
-  ///   `"display_name"` : written by the host: what this device calls the person,
-  ///                      absent when no name is set
-  ///   `"did"`          : written by the host: the person's identifier
   /// Ignore a key you do not know. `err(message)` reports a failed launch.
   export on-launch: func(first-surface: surface, args: list<tuple<string, string>>) -> result<_, string>;
 

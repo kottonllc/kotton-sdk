@@ -159,18 +159,17 @@ pub mod identity {
     };
 }
 
-/// The devices and browsers paired to this account, and the verbs that revoke them.
+/// The devices and browsers paired to this account. Every function here reads.
 ///
 /// ```rust,ignore
 /// for d in kotton_sdk::devices::list_devices()? {
 ///     // `d.is_this_device` marks the one the person is holding.
 /// }
-/// kotton_sdk::devices::revoke_browser("kitchen laptop")?;
 /// ```
 #[cfg(feature = "desk")]
 pub mod devices {
     pub use super::_generated::kotton::app::devices::{
-        list_browsers, list_devices, revoke_browser, revoke_device, AdmittedBrowser, PairedDevice,
+        list_browsers, list_devices, AdmittedBrowser, PairedDevice,
     };
 }
 
@@ -179,15 +178,13 @@ pub mod devices {
 /// ```rust,ignore
 /// for root in kotton_sdk::roots::list_roots()? {
 ///     let name = root.name();
-///     if !root.granted() {
-///         for entry in root.tree()?.list_entries("/")? { /* … */ }
-///     }
+///     for vault in root.targets() { /* vault.label */ }
 /// }
 /// ```
 #[cfg(feature = "desk")]
 pub mod roots {
     pub use super::_generated::kotton::app::roots::{
-        list_roots, logged, Keeping, Residency, Root, Target, TargetMember,
+        list_roots, Keeping, Residency, Root, Target, TargetMember,
     };
 }
 
