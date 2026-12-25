@@ -93,7 +93,11 @@ pub mod fs {
     /// Read the whole of the file at `path`, if it is at most `at_most` bytes.
     ///
     /// The file is read in ranges of up to [`READ_MAX`]. A larger file is an `Err`, and
-    /// no more than one byte past `at_most` is read to find that out.
+    /// no more than one byte past `at_most` is read to find that out. If the file changes
+    /// between ranges, the result can mix old and new bytes, and no error says so.
+    ///
+    /// A refusal from Kotton comes back as it was given and begins `over the limit: `;
+    /// the kit's own "larger than" error does not.
     pub fn read_all(dir: &Directory, path: &str, at_most: u64) -> Result<Vec<u8>, String> {
         read_ranges(at_most, |offset, length| dir.read(path, offset, length))
     }

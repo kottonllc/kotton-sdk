@@ -39,9 +39,9 @@ with `cargo install just --locked --version 1.60.0`.
 
 ## Where the contract is defined
 
-The contract's definition will live in
+The contract's definition lives in
 [kottonllc/kotton](https://github.com/kottonllc/kotton), beside the sandbox host. A check
-will then hold this copy equal to it. That check does not exist yet.
+that holds this copy equal to it does not exist yet.
 
 This copy is from commit `e79019e` of kottonllc/kotton, the merge of its
 [pull request 1138](https://github.com/kottonllc/kotton/pull/1138).
