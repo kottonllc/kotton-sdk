@@ -139,8 +139,9 @@ macro_rules! export_app {
 /// lost, or, on Windows, if the program still holds the file. A save made in the last two
 /// seconds before Kotton locks is not brought back.
 ///
-/// This is the design. Kotton as it is today answers every ask with a refusal: the part of
-/// Kotton that opens the file is not built yet.
+/// This is the design. The part of Kotton that opens the file is not built yet: an ask that
+/// may be made is taken, then stands as
+/// [`OutsideState::NotOpened`](fs::OutsideState::NotOpened) with words that say so.
 ///
 /// No computer says when a program is done with a file, so give the person a way to say it,
 /// and call [`close_outside`](fs::close_outside) then.
@@ -296,7 +297,7 @@ pub mod fs {
 
     /// Say that the person is done with the file at `path`, opened through `dir`. Its last
     /// save is brought back, and the copy on the computer is removed. An `Err` where the file
-    /// is not open outside.
+    /// is not open outside, or where `dir` may not write.
     ///
     /// [`outside_status`] tells how that went: [`OutsideState::Closed`], or
     /// [`OutsideState::NotRemoved`] where a program is holding the copy.
