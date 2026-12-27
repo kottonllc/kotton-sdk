@@ -76,16 +76,45 @@ macro_rules! export_app {
 ///     notes.write("todo.md", &body)?;
 /// }
 /// ```
+///
+/// A deleted file is kept for thirty days, and so is one that
+/// [`replace_file`](fs::Directory::replace_file) wrote over.
+/// [`list_deleted`](fs::Directory::list_deleted) is answered only by a handle that reads
+/// the person's whole tree, and [`put_back`](fs::Directory::put_back) and
+/// [`delete_now`](fs::Directory::delete_now) only by one that reads and writes it. Any
+/// other answers `Err("permission denied: ...")`, whatever was deleted.
+///
+/// ```rust,ignore
+/// use kotton_sdk::fs::PutBackAsk;
+///
+/// tree.replace_file("todo.md", b"new")?; // what was there is kept
+/// tree.delete_dir("old")?; // each file in it is kept
+///
+/// let deleted = tree.list_deleted(None, 10)?; // newest first
+/// let asks: Vec<PutBackAsk> = deleted
+///     .into_iter()
+///     .map(|file| PutBackAsk { id: file.id, other_name: None })
+///     .collect();
+/// let left = tree.put_back(&asks)?; // the ids it left deleted
+/// tree.delete_now(&left)?; // for good; an id no longer kept is passed over
+/// ```
 pub mod fs {
-    pub use super::_generated::kotton::app::files::{preopens, DirEntry, Directory};
+    pub use super::_generated::kotton::app::files::{
+        preopens, DeletedEntry, DirEntry, Directory, PutBackAsk,
+    };
 
     use core::cell::RefCell;
 
     /// The most bytes one [`Directory::read`] may ask for.
     pub const READ_MAX: u32 = 4 * 1024 * 1024;
 
-    /// The most entries one [`Directory::list_entries`] may ask for.
+    /// The most entries one [`Directory::list_entries`] or [`Directory::list_deleted`]
+    /// may ask for.
     pub const LIST_MAX: u32 = 1024;
+
+    /// The most asks one [`Directory::put_back`] may carry, and the most ids one
+    /// [`Directory::delete_now`] may.
+    pub const DELETED_MAX: usize = 1024;
 
     /// The most bytes a path may be.
     pub const PATH_MAX: usize = 4096;
@@ -109,7 +138,22 @@ pub mod fs {
     /// its size is the folder's, with no cap. If the folder changes meanwhile, no entry
     /// comes twice, and a name made at or before the last one returned can be missed.
     pub fn list_all(dir: &Directory, path: &str) -> Result<Vec<DirEntry>, String> {
-        list_pages(|after| dir.list_entries(path, after, LIST_MAX))
+        list_pages(
+            |after| dir.list_entries(path, after, LIST_MAX),
+            |entry| &entry.name,
+        )
+    }
+
+    /// List every file deleted from the person's tree and still kept, newest first.
+    ///
+    /// Answered only by a handle that reads the person's whole tree. Any other answers
+    /// `Err("permission denied: ...")`, whatever was deleted.
+    ///
+    /// The files are listed in pages of [`LIST_MAX`], with no cap on the whole. If the
+    /// last file of a page is no longer kept when the next is asked for, the answer is
+    /// `Err("not found")`, and listing again starts over.
+    pub fn list_all_deleted(dir: &Directory) -> Result<Vec<DeletedEntry>, String> {
+        list_pages(|after| dir.list_deleted(after, LIST_MAX), |file| &file.id)
     }
 
     /// The loop of [`read_all`], over `read(offset, length)`.
@@ -134,13 +178,15 @@ pub mod fs {
         }
     }
 
-    /// The loop of [`list_all`], over `page(after)`, each page of at most [`LIST_MAX`].
-    fn list_pages(
-        mut page: impl FnMut(Option<&str>) -> Result<Vec<DirEntry>, String>,
-    ) -> Result<Vec<DirEntry>, String> {
-        let mut entries: Vec<DirEntry> = Vec::new();
+    /// The loop of [`list_all`] and [`list_all_deleted`], over `page(after)`, each page of
+    /// at most [`LIST_MAX`]. `key` is what the next page is asked for after.
+    fn list_pages<T>(
+        mut page: impl FnMut(Option<&str>) -> Result<Vec<T>, String>,
+        key: impl Fn(&T) -> &str,
+    ) -> Result<Vec<T>, String> {
+        let mut entries: Vec<T> = Vec::new();
         loop {
-            let next = page(entries.last().map(|e| e.name.as_str()))?;
+            let next = page(entries.last().map(&key))?;
             let short = next.len() < LIST_MAX as usize;
             entries.extend(next);
             if short {
@@ -217,20 +263,23 @@ pub mod fs {
         fn list(count: usize) -> (Vec<String>, Vec<Option<String>>) {
             let names: Vec<String> = (0..count).map(|i| format!("d/{i:05}")).collect();
             let mut asked = Vec::new();
-            let out = list_pages(|after| {
-                asked.push(after.map(str::to_owned));
-                Ok(names
-                    .iter()
-                    .filter(|n| after.is_none_or(|a| n.as_str() > a))
-                    .take(LIST_MAX as usize)
-                    .map(|n| DirEntry {
-                        name: n.clone(),
-                        is_dir: false,
-                        size: 0,
-                        modified: None,
-                    })
-                    .collect())
-            });
+            let out = list_pages(
+                |after| {
+                    asked.push(after.map(str::to_owned));
+                    Ok(names
+                        .iter()
+                        .filter(|n| after.is_none_or(|a| n.as_str() > a))
+                        .take(LIST_MAX as usize)
+                        .map(|n| DirEntry {
+                            name: n.clone(),
+                            is_dir: false,
+                            size: 0,
+                            modified: None,
+                        })
+                        .collect())
+                },
+                |entry| &entry.name,
+            );
             let got: Vec<String> = out.unwrap().into_iter().map(|e| e.name).collect();
             assert_eq!(got, names);
             (got, asked)
@@ -254,6 +303,38 @@ pub mod fs {
         fn an_empty_folder_is_listed_once() {
             let (_, asked) = list(0);
             assert_eq!(asked, [None]);
+        }
+
+        /// Deleted files come newest first, so neither their ids nor their names are in
+        /// order, and one name can be there twice.
+        #[test]
+        fn deleted_files_are_paged_by_id() {
+            let page = LIST_MAX as usize;
+            let ids: Vec<String> = (0..page + 1).rev().map(|i| format!("id{i}")).collect();
+            let mut asked = Vec::new();
+            let out = list_pages(
+                |after| {
+                    asked.push(after.map(str::to_owned));
+                    let from = match after {
+                        Some(a) => 1 + ids.iter().position(|id| id == a).ok_or("not found")?,
+                        None => 0,
+                    };
+                    let kept = ids[from..].iter().take(page);
+                    Ok(kept
+                        .map(|id| DeletedEntry {
+                            id: id.clone(),
+                            name: "todo.md".to_owned(),
+                            size: 0,
+                            deleted: 0,
+                            expires: 0,
+                        })
+                        .collect())
+                },
+                |file| &file.id,
+            );
+            let got: Vec<String> = out.unwrap().into_iter().map(|file| file.id).collect();
+            assert_eq!(got, ids);
+            assert_eq!(asked, [None, Some(ids[page - 1].clone())]);
         }
     }
 
