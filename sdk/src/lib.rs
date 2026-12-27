@@ -95,8 +95,10 @@ macro_rules! export_app {
 ///     .into_iter()
 ///     .map(|file| PutBackAsk { id: file.id, other_name: None })
 ///     .collect();
-/// let left = tree.put_back(&asks)?; // the ids it left deleted
-/// tree.delete_now(&left)?; // for good; an id no longer kept is passed over
+/// let left = tree.put_back(&asks)?; // the ids it left deleted: still kept
+///
+/// // For good, and only what the person chose. There is no way back.
+/// tree.delete_now(&[chosen_id])?; // an id no longer kept is passed over
 /// ```
 pub mod fs {
     pub use super::_generated::kotton::app::files::{
@@ -145,6 +147,8 @@ pub mod fs {
     }
 
     /// List every file deleted from the person's tree and still kept, newest first.
+    /// A file deleted, put back or let go while the pages are read can be missed or
+    /// seen twice.
     ///
     /// Answered only by a handle that reads the person's whole tree. Any other answers
     /// `Err("permission denied: ...")`, whatever was deleted.

@@ -115,6 +115,8 @@ impl Palette {
 pub const SIDEBAR: u32 = 200;
 
 /// The widest window that hides its sidebar, to give the room to `main`.
+/// At this width and under, `.sidebar` is not shown and nothing stands in for it:
+/// a screen gives another way to whatever its sidebar leads to.
 pub const NARROW: u32 = 560;
 
 /// The lengths, in logical pixels.
