@@ -31,8 +31,9 @@ refuse() {
     esac
 }
 
+# Six digits are a colour, and no tracker here has counted that far.
 refuse "a record or tracker id" \
-    '\b([D]EC|[T]ASK|[I]DEA|[R]FC)-[a-z0-9]|(^|[^&[:alnum:]])#[0-9]+\b|\b[R]FC[ -]?[0-9]{4}|[A]DVISORY\.md' "${files[@]}"
+    '\b([D]EC|[T]ASK|[I]DEA|[R]FC)-[a-z0-9]|(^|[^&[:alnum:]])#[0-9]{1,5}\b|\b[R]FC[ -]?[0-9]{4}|[A]DVISORY\.md' "${files[@]}"
 refuse "a sprint number" '\b[s]print [0-9]' "${files[@]}"
 refuse "a date or a history note" '\b20[0-9]{2}[-/][0-9]{1,2}\b|\b(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|oct(ober)?|nov(ember)?|dec(ember)?)\.?,? ([0-9]{1,2}(st|nd|rd|th)?,? )?20[0-9]{2}\b|\b[u]sed to\b|\b[p]reviously\b' "${files[@]}"
 refuse "a name of a host program or crate" \

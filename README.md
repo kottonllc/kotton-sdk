@@ -21,6 +21,14 @@ A crate builds against `app` unless it enables the `desk` feature. The feature g
 nothing: the host links the desk's interfaces only for the app the person designated, and
 any other component that imports one does not start.
 
+## The shared look
+
+`kotton_sdk::look::css()` is one style sheet: the colours of Kotton's own screens for a light
+and a dark window, their spacing and text sizes, and the styles of a row, a button, a sidebar,
+a panel that asks a question, and an empty list. An app that wants it sends it with
+`render::commit_css` before it first draws, with its own rules after it. An app that does not
+call it carries none of it, and `just sample` holds that for the sample.
+
 ## Build the sample
 
 ```sh
@@ -34,8 +42,9 @@ the compiler and the target, and `rustup` installs both.
 
 `just lint` runs every check but the sign-off, which its own workflow holds: the text rules in `scripts/hygiene.sh`,
 formatting, clippy, the tests, a build of the kit for `wasm32-wasip2`, and the sample.
-`just sample` builds the sample alone and checks that it is a component. Install `just`
-with `cargo install just --locked --version 1.60.0`.
+`just sample` builds the sample alone, checks that it is a component, and that it carries
+none of the shared look. Install `just` with
+`cargo install just --locked --version 1.60.0`.
 
 ## Where the contract is defined
 
