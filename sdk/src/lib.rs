@@ -126,10 +126,60 @@ macro_rules! export_app {
 ///     };
 /// }
 /// ```
+///
+/// # Opening a file in another program
+///
+/// [`open_outside`](fs::open_outside) asks that one file be opened in the computer's own
+/// program for its kind, and what that program saves is brought back to the file. The person
+/// is asked each time, on Kotton's own card. The app is never told which program it was, or
+/// where on the computer the copy is.
+///
+/// While the file is open there, it is a readable file on the computer. Kotton removes that
+/// copy when the open ends, and when it locks. The copy can stay after a lock if the power is
+/// lost, or, on Windows, if the program still holds the file. A save made in the last two
+/// seconds before Kotton locks is not brought back.
+///
+/// This is the design. Kotton as it is today answers every ask with a refusal: the part of
+/// Kotton that opens the file is not built yet.
+///
+/// No computer says when a program is done with a file, so give the person a way to say it,
+/// and call [`close_outside`](fs::close_outside) then.
+///
+/// ```rust,no_run
+/// use kotton_sdk::fs::{self, Directory, OutsideState};
+///
+/// // In answer to a click. `Ok` says only that the ask was taken.
+/// fn on_click(folder: &Directory) -> Result<(), String> {
+///     fs::open_outside(folder, "letters/rent.docx")
+/// }
+///
+/// // In `Guest::on_message`, which `app!` leaves empty: one line for each file.
+/// fn on_message(folder: &Directory, msg: &str) -> Vec<String> {
+///     if !fs::outside_changed(msg) {
+///         return Vec::new();
+///     }
+///     let files = fs::outside_status(folder).into_iter();
+///     files
+///         .map(|file| {
+///             let line = match file.state {
+///                 OutsideState::Asking => "waiting for your answer",
+///                 OutsideState::NotOpened => "not opened",
+///                 OutsideState::Open => "open in another program",
+///                 OutsideState::Closed => "closed, and the copy is removed",
+///                 OutsideState::NotRemoved => "closed, and the copy is still on the computer",
+///             };
+///             match file.trouble {
+///                 Some(why) => format!("{}: {line}. {why}", file.path),
+///                 None => format!("{}: {line}", file.path),
+///             }
+///         })
+///         .collect()
+/// }
+/// ```
 pub mod fs {
     pub use super::_generated::kotton::app::files::{
-        preopens, DeletedEntry, DirEntry, Directory, LeftOut, LeftOutReason, PutBackAsk, Transfer,
-        TransferDirection, TransferOutcome, TransferState,
+        preopens, DeletedEntry, DirEntry, Directory, LeftOut, LeftOutReason, OutsideFile,
+        OutsideState, PutBackAsk, Transfer, TransferDirection, TransferOutcome, TransferState,
     };
 
     use super::_generated::kotton::app::files::transfer_status;
@@ -227,6 +277,56 @@ pub mod fs {
     /// [`transfer`] again.
     pub fn transfer_changed(msg: &str) -> bool {
         msg == TRANSFER_CHANGED_FRAME
+    }
+
+    /// Ask that the file at `path`, beneath `dir`, be opened in the computer's own program for
+    /// its kind, and that what the program saves be brought back to it.
+    ///
+    /// Answers at once, and [`outside_status`] of the same `dir` tells the rest. The person
+    /// is asked each time, on Kotton's own card, and nothing is opened unless they say so.
+    ///
+    /// Needs a handle that writes, and is served only in answer to a click, a pointer
+    /// release or a key in this app's window. An ask at any other time, a second one in the
+    /// same call, one for a file that is already open, one for a kind of file Kotton does
+    /// not open outside, and one while 8 of this app's files are open or being asked about
+    /// each answer an `Err`, and no card is shown.
+    pub fn open_outside(dir: &Directory, path: &str) -> Result<(), String> {
+        dir.open_outside(path)
+    }
+
+    /// Say that the person is done with the file at `path`, opened through `dir`. Its last
+    /// save is brought back, and the copy on the computer is removed. An `Err` where the file
+    /// is not open outside.
+    ///
+    /// [`outside_status`] tells how that went: [`OutsideState::Closed`], or
+    /// [`OutsideState::NotRemoved`] where a program is holding the copy.
+    pub fn close_outside(dir: &Directory, path: &str) -> Result<(), String> {
+        dir.close_outside(path)
+    }
+
+    /// How each file stands that this app asked to open through `dir` since it started. A
+    /// file asked for through another of its directories is told by that one. An app
+    /// is told of at most 64 in all, and the oldest that is over is dropped first.
+    ///
+    /// [`OutsideState::NotOpened`] is not [`OutsideState::Closed`]. The first says that no
+    /// program was started, and `trouble` says why, in words to show the person. The second
+    /// says only that an open ended and the copy on the computer is removed.
+    ///
+    /// Of each file, `saves` counts what was brought back, `kept_before` says that the
+    /// version from before is in Trash, and `beside` is the name an edit was saved under
+    /// where the file had changed meanwhile. `trouble` also says why a last save did not go
+    /// through.
+    pub fn outside_status(dir: &Directory) -> Vec<OutsideFile> {
+        dir.outside_status()
+    }
+
+    /// The whole frame the host sends when anything [`outside_status`] tells has changed.
+    pub const OUTSIDE_CHANGED_FRAME: &str = r#"{"kind":"kotton:outside-changed","body":null}"#;
+
+    /// Whether an `on_message` string says a file opened outside has changed. If so, ask
+    /// [`outside_status`] again, of each directory a file was opened through.
+    pub fn outside_changed(msg: &str) -> bool {
+        msg == OUTSIDE_CHANGED_FRAME
     }
 
     /// The loop of [`read_all`], over `read(offset, length)`.
@@ -425,6 +525,24 @@ pub mod fs {
                 "{\"kind\":\"kotton:transfer-changed\",\"body\":null}\n",
             ] {
                 assert!(!transfer_changed(other), "{other:?}");
+            }
+        }
+
+        /// As for a transfer's frame, and neither frame is taken for the other.
+        #[test]
+        fn an_outside_frame_is_the_bytes_the_host_sends() {
+            assert!(outside_changed(
+                "{\"kind\":\"kotton:outside-changed\",\"body\":null}"
+            ));
+            assert!(!transfer_changed(OUTSIDE_CHANGED_FRAME));
+            for other in [
+                "",
+                TRANSFER_CHANGED_FRAME,
+                "{\"kind\":\"kotton:outside-changed\",\"body\":1}",
+                "{\"kind\": \"kotton:outside-changed\", \"body\": null}",
+                "{\"kind\":\"kotton:outside-changed\",\"body\":null}\n",
+            ] {
+                assert!(!outside_changed(other), "{other:?}");
             }
         }
     }
