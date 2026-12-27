@@ -11,7 +11,8 @@ lint: && sample
     cargo test -p kotton-sdk --features dioxus --target {{host}} --locked
     cargo build -p kotton-sdk --features dioxus,desk --target {{guest}} --locked
 
-# Build the sample and check that it is a component.
+# Build the sample, and check that it is a component and carries none of the look it did not ask for.
 sample:
     cargo build -p hello --target {{guest}} --release --locked
     scripts/check-component.sh target/{{guest}}/release/hello.wasm
+    ! grep -aqF -e '--side-row-height' target/{{guest}}/release/hello.wasm
