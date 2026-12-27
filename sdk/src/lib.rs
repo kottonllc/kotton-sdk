@@ -100,11 +100,39 @@ macro_rules! export_app {
 /// // For good, and only what the person chose. There is no way back.
 /// tree.delete_now(&[chosen_id])?; // an id no longer kept is passed over
 /// ```
+///
+/// [`import_into`](fs::import_into) copies in files from the person's computer, and
+/// [`export_copy`](fs::export_copy) saves copies out to it. The person picks where in the
+/// computer's own dialog, and the app is never told where that was. An app has one
+/// transfer at a time, and [`transfer`](fs::transfer) says how it stands.
+///
+/// ```rust,ignore
+/// use kotton_sdk::fs::{self, TransferState};
+///
+/// // In answer to a click. `Ok` says only that the ask was taken.
+/// fs::import_into(&tree, "notes")?;
+///
+/// // In `Guest::on_message`, which `app!` leaves empty.
+/// if fs::transfer_changed(&msg) {
+///     let line = match fs::transfer().map(|t| t.state) {
+///         None | Some(TransferState::Choosing) => String::new(),
+///         Some(TransferState::Running(files)) => format!("Copying {files} files"),
+///         Some(TransferState::Over(end)) => match end.refused {
+///             Some(why) => why,
+///             None if end.cut_short => "The copy was cut short".to_owned(),
+///             None if !end.picked => String::new(),
+///             None => format!("{} copied, {} left out", end.copied, end.left_out_count),
+///         },
+///     };
+/// }
+/// ```
 pub mod fs {
     pub use super::_generated::kotton::app::files::{
-        preopens, DeletedEntry, DirEntry, Directory, PutBackAsk,
+        preopens, DeletedEntry, DirEntry, Directory, LeftOut, LeftOutReason, PutBackAsk, Transfer,
+        TransferDirection, TransferOutcome, TransferState,
     };
 
+    use super::_generated::kotton::app::files::transfer_status;
     use core::cell::RefCell;
 
     /// The most bytes one [`Directory::read`] may ask for.
@@ -158,6 +186,47 @@ pub mod fs {
     /// `Err("not found")`, and listing again starts over.
     pub fn list_all_deleted(dir: &Directory) -> Result<Vec<DeletedEntry>, String> {
         list_pages(|after| dir.list_deleted(after, LIST_MAX), |file| &file.id)
+    }
+
+    /// Ask that files the person picks on their computer be copied into `folder`.
+    ///
+    /// Answers at once, and [`transfer`] tells the rest. A name that is taken is kept, and
+    /// the file that comes in is `name (2)`. A link or a folder is left out.
+    ///
+    /// Needs a handle that writes, and is served only in answer to a click, a pointer
+    /// release or a key in this app's window. An ask at any other time, a second one in the
+    /// same call, and one while a transfer of this app's is not over each answer an `Err`,
+    /// and no dialog opens.
+    pub fn import_into(dir: &Directory, folder: &str) -> Result<(), String> {
+        dir.import_into(folder)
+    }
+
+    /// Ask that copies of the files at `paths` be saved into a folder the person picks on
+    /// their computer.
+    ///
+    /// Answers at once, and [`transfer`] tells the rest. Nothing is written over: where a
+    /// name is taken, the copy is `name (2)`. A folder is left out.
+    ///
+    /// Served only when [`import_into`] would be, but the handle need not write. At most
+    /// 1024 paths, and 262144 bytes of them.
+    pub fn export_copy(dir: &Directory, paths: &[String]) -> Result<(), String> {
+        dir.export_copy(paths)
+    }
+
+    /// How this app's one transfer stands, or `None` if it has asked for none.
+    /// [`TransferState::Over`] is answered until the next ask.
+    pub fn transfer() -> Option<Transfer> {
+        transfer_status()
+    }
+
+    /// The whole frame the host sends when the person has answered the dialog, and again
+    /// when the transfer is over.
+    pub const TRANSFER_CHANGED_FRAME: &str = r#"{"kind":"kotton:transfer-changed","body":null}"#;
+
+    /// Whether an `on_message` string says this app's transfer has changed. If so, ask
+    /// [`transfer`] again.
+    pub fn transfer_changed(msg: &str) -> bool {
+        msg == TRANSFER_CHANGED_FRAME
     }
 
     /// The loop of [`read_all`], over `read(offset, length)`.
@@ -339,6 +408,24 @@ pub mod fs {
             let got: Vec<String> = out.unwrap().into_iter().map(|file| file.id).collect();
             assert_eq!(got, ids);
             assert_eq!(asked, [None, Some(ids[page - 1].clone())]);
+        }
+
+        /// The literal is the frame as the host sends it. Any other string is not it, the
+        /// same frame spelled differently or carrying a body among them.
+        #[test]
+        fn a_transfer_frame_is_the_bytes_the_host_sends() {
+            assert!(transfer_changed(
+                "{\"kind\":\"kotton:transfer-changed\",\"body\":null}"
+            ));
+            for other in [
+                "",
+                "{\"kind\":\"kotton:windows-changed\",\"body\":null}",
+                "{\"kind\":\"kotton:transfer-changed\",\"body\":1}",
+                "{\"kind\": \"kotton:transfer-changed\", \"body\": null}",
+                "{\"kind\":\"kotton:transfer-changed\",\"body\":null}\n",
+            ] {
+                assert!(!transfer_changed(other), "{other:?}");
+            }
         }
     }
 
