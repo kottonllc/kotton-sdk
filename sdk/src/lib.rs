@@ -136,18 +136,21 @@ macro_rules! export_app {
 ///
 /// While the file is open there, it is a readable file on the computer. Kotton removes that
 /// copy when the open ends, and when it locks. The copy can stay after a lock if the power is
-/// lost, or, on Windows, if the program still holds the file. A save made in the last two
-/// seconds before Kotton locks is not brought back.
-///
-/// This is the design. The part of Kotton that opens the file is not built yet: an ask that
-/// may be made is taken, then stands as
-/// [`OutsideState::NotOpened`](fs::OutsideState::NotOpened) with words that say so.
+/// lost, or, on Windows, if the program still holds the file. Before Kotton locks or quits it
+/// looks at the copy once more and brings back a save that has finished. One still being
+/// written then is not brought back.
 ///
 /// No computer says when a program is done with a file, so give the person a way to say it,
 /// and call [`close_outside`](fs::close_outside) then.
 ///
 /// ```rust,no_run
 /// use kotton_sdk::fs::{self, Directory, OutsideState};
+///
+/// // Once, after the app starts: what to tell the person, if anything.
+/// fn on_start(folder: &Directory) -> Option<&'static str> {
+///     fs::outside_cut_short(folder)
+///         .then_some("A file open in another program was closed. What was saved there afterwards did not come back.")
+/// }
 ///
 /// // In answer to a click. `Ok` says only that the ask was taken.
 /// fn on_click(folder: &Directory) -> Result<(), String> {
@@ -319,6 +322,21 @@ pub mod fs {
     /// through.
     pub fn outside_status(dir: &Directory) -> Vec<OutsideFile> {
         dir.outside_status()
+    }
+
+    /// Whether a file this app had open outside before it started was closed by a lock, or by
+    /// Kotton quitting or stopping. One closed by [`close_outside`], or because a grant of the
+    /// app was taken back, is not told of. What the program saved after that end did not come
+    /// back.
+    ///
+    /// `true` the first time the app asks after such an end, at its next start or at a later
+    /// one, and `false` after. Where Kotton could not clear its record, a later start may be
+    /// told again. It is of all of the app's directories together, whichever is `dir`, and
+    /// names no file.
+    ///
+    /// On `true`, tell the person in one line. There is no need to ask again.
+    pub fn outside_cut_short(dir: &Directory) -> bool {
+        dir.outside_cut_short()
     }
 
     /// The whole frame the host sends when anything [`outside_status`] tells has changed.
