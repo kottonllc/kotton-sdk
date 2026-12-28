@@ -63,12 +63,12 @@ macro_rules! export_app {
 
 /// File access inside a directory the host handed over.
 ///
-/// [`drives`](fs::drives) returns one [`Directory`](fs::Directory) for each place this app
+/// [`preopens`](fs::preopens) returns one [`Directory`](fs::Directory) for each place this app
 /// was granted in each of the person's drives, and files are addressed relative to one of
 /// those. An app that was granted nothing gets an empty list.
 ///
 /// ```rust,ignore
-/// let Some(notes) = kotton_sdk::fs::drives().into_iter().next() else {
+/// let Some(notes) = kotton_sdk::fs::preopens().into_iter().next() else {
 ///     return Ok(()); // granted no file access
 /// };
 /// let body = kotton_sdk::fs::read_all(&notes, "todo.md", 64 * 1024)?;
@@ -83,30 +83,30 @@ macro_rules! export_app {
 /// on the drive of the directory it is made on, and on no other. A directory is the only name
 /// a drive has here: there is no id or number to keep, and the drive's own name can change.
 ///
-/// [`drive`](fs::drive) says what a drive is, from a directory that is the whole of it.
+/// [`drives`](fs::drives) returns the directories that are the whole of a drive, each with what
+/// that drive is. A folder or a file the app was granted is in [`preopens`](fs::preopens) alone.
 ///
 /// ```rust,no_run
-/// use kotton_sdk::fs::{self, KeeperKind};
+/// use kotton_sdk::fs::{self, Directory, DriveFacts, KeeperKind};
 ///
-/// /// One line for each drive this app holds the whole of.
-/// fn lines() -> Vec<String> {
-///     let facts = fs::drives().into_iter().filter_map(|dir| fs::drive(&dir));
-///     facts
-///         .map(|drive| {
-///             let kept = match (drive.kept_by, drive.keeper) {
-///                 (KeeperKind::ThisDevice, _) => "on this device".to_owned(),
-///                 (_, Some(keeper)) => format!("by {keeper}"),
-///                 (KeeperKind::OwnComputer, None) => "by a computer of yours".to_owned(),
-///                 (KeeperKind::Host, None) => "by a host".to_owned(),
-///             };
-///             format!("{}: kept {kept}, copies: {}", drive.name, drive.copies)
-///         })
-///         .collect()
+/// /// One line for each drive, and the directory to open when it is chosen.
+/// fn places() -> Vec<(Directory, String)> {
+///     let line = |drive: DriveFacts| {
+///         let kept = match (drive.kept_by, drive.keeper) {
+///             (KeeperKind::ThisDevice, _) => "on this device".to_owned(),
+///             (_, Some(keeper)) => format!("by {keeper}"),
+///             (KeeperKind::OwnComputer, None) => "by a computer of yours".to_owned(),
+///             (KeeperKind::Host, None) => "by a host".to_owned(),
+///         };
+///         format!("{}: kept {kept}, copies: {}", drive.name, drive.copies)
+///     };
+///     let drives = fs::drives().into_iter();
+///     drives.map(|(dir, drive)| (dir, line(drive))).collect()
 /// }
 ///
 /// // In `Guest::on_message`, which `app!` leaves empty.
-/// fn on_message(msg: &str) -> Option<Vec<String>> {
-///     fs::drives_changed(msg).then(lines)
+/// fn on_message(msg: &str) -> Option<Vec<(Directory, String)>> {
+///     fs::drives_changed(msg).then(places)
 /// }
 /// ```
 ///
@@ -249,18 +249,17 @@ pub mod fs {
     /// The most bytes a path may be.
     pub const PATH_MAX: usize = 4096;
 
-    /// The directories this app holds: one for each place it was granted, in each drive a grant
-    /// reaches. Empty if it was granted no file access.
+    /// The drives this app holds the whole of: a directory on each, with what [`drive`] says of
+    /// it. Empty if it holds none.
     ///
-    /// They come in the order of [`preopens`]: the file the app was opened on, if there is one,
-    /// then the rest in the order their drives came to this device. The first stays first as
-    /// drives are made.
+    /// A directory on a folder or a file, the file the app was opened on among them, is not a
+    /// drive and is not here. [`preopens`] has every directory the app holds.
     ///
-    /// Two can be in one drive, and one can be a folder or a file. [`drive`] tells a directory
-    /// that is the whole of its drive from one that is less. Each call gives new handles, and
-    /// one taken earlier goes on being of its drive.
-    pub fn drives() -> Vec<Directory> {
-        preopens()
+    /// They come in the order the drives came to this device, so the first stays first as
+    /// drives are made. Each call gives new handles, and one taken earlier goes on being of its
+    /// drive.
+    pub fn drives() -> Vec<(Directory, DriveFacts)> {
+        whole_drives(preopens(), drive)
     }
 
     /// What the drive of `dir` is: the person's name for it, who keeps it, the keeper's name if
@@ -278,7 +277,7 @@ pub mod fs {
     pub const DRIVES_CHANGED_FRAME: &str = r#"{"kind":"kotton:drives-changed","body":null}"#;
 
     /// Whether an `on_message` string says this app's drives have changed. If so, ask
-    /// [`drives`] again, and [`drive`] of each.
+    /// [`drives`] again, and [`preopens`] if the app uses it.
     pub fn drives_changed(msg: &str) -> bool {
         msg == DRIVES_CHANGED_FRAME
     }
@@ -430,6 +429,16 @@ pub mod fs {
     /// [`outside_status`] again, of each directory a file was opened through.
     pub fn outside_changed(msg: &str) -> bool {
         msg == OUTSIDE_CHANGED_FRAME
+    }
+
+    /// What [`drives`] keeps of `dirs`: each that `facts` answers for, in the order given.
+    fn whole_drives<D>(
+        dirs: Vec<D>,
+        facts: impl Fn(&D) -> Option<DriveFacts>,
+    ) -> Vec<(D, DriveFacts)> {
+        let dirs = dirs.into_iter();
+        dirs.filter_map(|dir| facts(&dir).map(|facts| (dir, facts)))
+            .collect()
     }
 
     /// The loop of [`read_all`], over `read(offset, length)`.
@@ -631,6 +640,27 @@ pub mod fs {
             }
         }
 
+        /// A file the app was opened on comes first and a granted folder can come between, and
+        /// neither answers what its drive is. Each drive keeps its own facts and its place.
+        #[test]
+        fn drives_answers_whole_drive_handles_only() {
+            let facts = |dir: &&str| {
+                let name = dir.strip_suffix(":/")?;
+                Some(DriveFacts {
+                    name: name.to_owned(),
+                    kept_by: KeeperKind::ThisDevice,
+                    keeper: None,
+                    copies: 1,
+                })
+            };
+            let held = vec!["b:/todo.md", "b:/", "c:/notes", "a:/"];
+            let got = whole_drives(held, facts).into_iter();
+            let got: Vec<_> = got.map(|(dir, facts)| (dir, facts.name)).collect();
+            assert_eq!(got, [("b:/", "b".to_owned()), ("a:/", "a".to_owned())]);
+
+            assert!(whole_drives(vec!["b:/todo.md", "c:/notes"], facts).is_empty());
+        }
+
         /// As for a transfer's frame, and none of the three is taken for another.
         #[test]
         fn a_drives_frame_is_the_bytes_the_host_sends() {
@@ -679,15 +709,15 @@ pub mod fs {
     /// Run one fallible file operation against the first of the app's directories, as
     /// [`with_root`] does.
     ///
-    /// An app that holds several uses [`drives`] and says which one it means.
+    /// An app that holds several uses [`drives`] or [`preopens`] and says which one it means.
     pub fn on_root<T>(f: impl FnOnce(&Directory) -> Result<T, String>) -> Result<T, String> {
         with_root(f)?
     }
 
     /// Run `f` against the first of the app's directories, or answer `Err` if there is none.
     ///
-    /// It is the first of [`drives`] when this is first called and there is one, and stays that
-    /// one until the app ends.
+    /// It is the first of [`preopens`] when this is first called and there is one, a folder or a
+    /// file among them, and stays that one until the app ends.
     pub fn with_root<R>(f: impl FnOnce(&Directory) -> R) -> Result<R, String> {
         ROOT.with(|cell| {
             let mut slot = cell.borrow_mut();
