@@ -149,6 +149,12 @@ macro_rules! export_app {
 /// ```rust,no_run
 /// use kotton_sdk::fs::{self, Directory, OutsideState};
 ///
+/// // Once, after the app starts: what to tell the person, if anything.
+/// fn on_start(folder: &Directory) -> Option<&'static str> {
+///     fs::outside_cut_short(folder)
+///         .then_some("A file open in another program was closed. What was saved there afterwards did not come back.")
+/// }
+///
 /// // In answer to a click. `Ok` says only that the ask was taken.
 /// fn on_click(folder: &Directory) -> Result<(), String> {
 ///     fs::open_outside(folder, "letters/rent.docx")
@@ -319,6 +325,21 @@ pub mod fs {
     /// through.
     pub fn outside_status(dir: &Directory) -> Vec<OutsideFile> {
         dir.outside_status()
+    }
+
+    /// Whether a file this app had open outside before it started was closed by a lock, or by
+    /// Kotton quitting or stopping. One closed by [`close_outside`], or because a grant of the
+    /// app was taken back, is not told of. What the program saved after that end did not come
+    /// back.
+    ///
+    /// `true` the first time the app asks after such an end, at its next start or at a later
+    /// one, and `false` after. Where Kotton could not clear its record, a later start may be
+    /// told again. It is of all of the app's directories together, whichever is `dir`, and
+    /// names no file.
+    ///
+    /// On `true`, tell the person in one line. There is no need to ask again.
+    pub fn outside_cut_short(dir: &Directory) -> bool {
+        dir.outside_cut_short()
     }
 
     /// The whole frame the host sends when anything [`outside_status`] tells has changed.
