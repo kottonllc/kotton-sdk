@@ -165,6 +165,39 @@ macro_rules! export_app {
 /// }
 /// ```
 ///
+/// # Copying and moving between drives
+///
+/// [`copy_to`](fs::copy_to) and [`move_to`](fs::move_to) take a file or a folder from one drive
+/// to another. No dialog opens, and nothing passes through the app. Each is the app's one
+/// transfer, told by [`transfer`](fs::transfer), and [`stop_transfer`](fs::stop_transfer) stops
+/// it.
+///
+/// ```rust,no_run
+/// use kotton_sdk::fs::{self, Directory, TransferDirection, TransferState};
+///
+/// // In answer to a click. `Ok` says only that the ask was taken.
+/// fn on_click(from: &Directory, to: &Directory) -> Result<(), String> {
+///     fs::move_to(from, "letters", to, "")
+/// }
+///
+/// // When `fs::transfer_changed` says so: what to tell the person of a move that is over.
+/// fn moved() -> Option<String> {
+///     let transfer = fs::transfer()?;
+///     let TransferState::Over(end) = transfer.state else {
+///         return None;
+///     };
+///     if transfer.direction != TransferDirection::MovingAcross {
+///         return None;
+///     }
+///     Some(match (end.refused, end.kept_as) {
+///         (Some(why), _) => why,
+///         (None, Some(name)) if end.removed => format!("Moved, as {name}"),
+///         (None, Some(name)) => format!("Copied as {name}, and still where it was"),
+///         (None, None) => "Nothing was moved".to_owned(),
+///     })
+/// }
+/// ```
+///
 /// # Opening a file in another program
 ///
 /// [`open_outside`](fs::open_outside) asks that one file be opened in the computer's own
@@ -366,14 +399,54 @@ pub mod fs {
         dir.export_copy(paths)
     }
 
+    /// Copy the file or folder at `path`, beneath `dir`, into `folder` beneath `to`, a directory
+    /// of another drive. A folder goes with everything in it.
+    ///
+    /// Answers at once, and [`transfer`] tells the rest, as [`TransferDirection::CopyingAcross`].
+    /// Nothing is written over: where the name is taken, what comes in is `name (2)`, and
+    /// [`TransferOutcome::kept_as`] is the name it has there.
+    ///
+    /// Served only when [`export_copy`] would be, and `to` must write `folder`. An `Err` if both
+    /// directories are of one drive.
+    pub fn copy_to(
+        dir: &Directory,
+        path: &str,
+        to: &Directory,
+        folder: &str,
+    ) -> Result<(), String> {
+        dir.copy_to(path, to, folder)
+    }
+
+    /// [`copy_to`], and then the file or folder is deleted from `dir`, once the other drive is
+    /// checked to hold the whole of it. [`transfer`] tells of it as
+    /// [`TransferDirection::MovingAcross`].
+    ///
+    /// Needs `dir` to write `path` too. If the thing changed meanwhile it stays, and
+    /// [`TransferOutcome::removed`] is false: the move ended as a copy.
+    pub fn move_to(
+        dir: &Directory,
+        path: &str,
+        to: &Directory,
+        folder: &str,
+    ) -> Result<(), String> {
+        dir.move_to(path, to, folder)
+    }
+
+    /// Stop this app's transfer between drives. What it had put in the other drive is taken
+    /// back, and nothing is removed from where it was. An `Err` if no [`copy_to`] or
+    /// [`move_to`] is running.
+    pub fn stop_transfer() -> Result<(), String> {
+        super::_generated::kotton::app::files::stop_transfer()
+    }
+
     /// How this app's one transfer stands, or `None` if it has asked for none.
     /// [`TransferState::Over`] is answered until the next ask.
     pub fn transfer() -> Option<Transfer> {
         transfer_status()
     }
 
-    /// The whole frame the host sends when the person has answered the dialog, and again
-    /// when the transfer is over.
+    /// The whole frame the host sends when the person has answered the dialog, or a transfer
+    /// between drives starts, and again when the transfer is over.
     pub const TRANSFER_CHANGED_FRAME: &str = r#"{"kind":"kotton:transfer-changed","body":null}"#;
 
     /// Whether an `on_message` string says this app's transfer has changed. If so, ask
