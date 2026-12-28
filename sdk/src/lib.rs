@@ -282,6 +282,26 @@ pub mod fs {
         msg == DRIVES_CHANGED_FRAME
     }
 
+    /// Ask Kotton to show its own card for making a drive. The app gives nothing: the person
+    /// types the name on Kotton's card. `Ok` says only that the ask was taken. The app is told
+    /// nothing of the card, and [`drives_changed`] says when a drive it holds is made.
+    ///
+    /// Served only in answer to a click, a pointer release, or Enter or Space in this app's
+    /// window, once in a call, to an app that holds every drive to write.
+    pub fn ask_new_drive() -> Result<(), String> {
+        super::_generated::kotton::app::files::ask_new_drive()
+    }
+
+    /// Ask Kotton to show its own card for the drive of `dir`. The app gives nothing more.
+    /// `Ok` says only that the ask was taken. The app is told nothing of the card, and
+    /// [`drives_changed`] says when a drive it holds is renamed.
+    ///
+    /// Served as [`ask_new_drive`] is, in answer to a click, a pointer release, or Enter or
+    /// Space, but for a handle that writes the whole of a drive this device keeps.
+    pub fn ask_drive_settings(dir: &Directory) -> Result<(), String> {
+        dir.ask_drive_settings()
+    }
+
     /// Read the whole of the file at `path`, if it is at most `at_most` bytes.
     ///
     /// The file is read in ranges of up to [`READ_MAX`]. A larger file is an `Err`, and
