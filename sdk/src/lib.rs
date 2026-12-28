@@ -136,8 +136,9 @@ macro_rules! export_app {
 ///
 /// While the file is open there, it is a readable file on the computer. Kotton removes that
 /// copy when the open ends, and when it locks. The copy can stay after a lock if the power is
-/// lost, or, on Windows, if the program still holds the file. A save made in the last two
-/// seconds before Kotton locks is not brought back.
+/// lost, or, on Windows, if the program still holds the file. Before Kotton locks or quits it
+/// looks at the copy once more and brings back a save that has finished. One still being
+/// written then is not brought back.
 ///
 /// No computer says when a program is done with a file, so give the person a way to say it,
 /// and call [`close_outside`](fs::close_outside) then.
