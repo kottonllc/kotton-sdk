@@ -63,9 +63,9 @@ macro_rules! export_app {
 
 /// File access inside a directory the host handed over.
 ///
-/// [`preopens`](fs::preopens) returns one [`Directory`](fs::Directory) per root this app
-/// was granted, and files are addressed relative to one of those. An app that was granted
-/// nothing gets an empty list.
+/// [`preopens`](fs::preopens) returns one [`Directory`](fs::Directory) for each place this app
+/// was granted in each of the person's drives, and files are addressed relative to one of
+/// those. An app that was granted nothing gets an empty list.
 ///
 /// ```rust,ignore
 /// let Some(notes) = kotton_sdk::fs::preopens().into_iter().next() else {
@@ -77,12 +77,48 @@ macro_rules! export_app {
 /// }
 /// ```
 ///
+/// # The person's drives
+///
+/// A person can have several drives, and an app can hold a directory in each. Every call acts
+/// on the drive of the directory it is made on, and on no other. A directory is the only name
+/// a drive has here: there is no id or number to keep, and the drive's own name can change.
+///
+/// [`drives`](fs::drives) returns the directories that are the whole of a drive, each with what
+/// that drive is. A folder or a file the app was granted is in [`preopens`](fs::preopens) alone.
+///
+/// ```rust,no_run
+/// use kotton_sdk::fs::{self, Directory, DriveFacts, KeeperKind};
+///
+/// /// One line for each drive, and the directory to open when it is chosen.
+/// fn places() -> Vec<(Directory, String)> {
+///     let line = |drive: DriveFacts| {
+///         let kept = match (drive.kept_by, drive.keeper) {
+///             (KeeperKind::ThisDevice, _) => "on this device".to_owned(),
+///             (_, Some(keeper)) => format!("by {keeper}"),
+///             (KeeperKind::OwnComputer, None) => "by a computer of yours".to_owned(),
+///             (KeeperKind::Host, None) => "by a host".to_owned(),
+///         };
+///         format!("{}: kept {kept}, copies: {}", drive.name, drive.copies)
+///     };
+///     let drives = fs::drives().into_iter();
+///     drives.map(|(dir, drive)| (dir, line(drive))).collect()
+/// }
+///
+/// // In `Guest::on_message`, which `app!` leaves empty.
+/// fn on_message(msg: &str) -> Option<Vec<(Directory, String)>> {
+///     fs::drives_changed(msg).then(places)
+/// }
+/// ```
+///
+/// # Deleted files
+///
 /// A deleted file is kept for thirty days, and so is one that
 /// [`replace_file`](fs::Directory::replace_file) wrote over.
 /// [`list_deleted`](fs::Directory::list_deleted) is answered only by a handle that reads
-/// the person's whole tree, and [`put_back`](fs::Directory::put_back) and
+/// the whole of its drive, and [`put_back`](fs::Directory::put_back) and
 /// [`delete_now`](fs::Directory::delete_now) only by one that reads and writes it. Any
-/// other answers `Err("permission denied: ...")`, whatever was deleted.
+/// other answers `Err("permission denied: ...")`, whatever was deleted. Each acts on the
+/// files deleted from its own drive alone.
 ///
 /// ```rust,ignore
 /// use kotton_sdk::fs::PutBackAsk;
@@ -100,6 +136,8 @@ macro_rules! export_app {
 /// // For good, and only what the person chose. There is no way back.
 /// tree.delete_now(&[chosen_id])?; // an id no longer kept is passed over
 /// ```
+///
+/// # Copying in and out
 ///
 /// [`import_into`](fs::import_into) copies in files from the person's computer, and
 /// [`export_copy`](fs::export_copy) saves copies out to it. The person picks where in the
@@ -140,6 +178,11 @@ macro_rules! export_app {
 /// looks at the copy once more and brings back a save that has finished. One still being
 /// written then is not brought back.
 ///
+/// [`OutsideState::Saving`](fs::OutsideState::Saving) is an open file with a save coming in: the
+/// copy has changed, and the file does not have the change yet. It goes back to
+/// [`OutsideState::Open`](fs::OutsideState::Open) when the save is in, and stays while saves come
+/// faster than they can be brought back. An app with nothing to show for it treats it as `Open`.
+///
 /// No computer says when a program is done with a file, so give the person a way to say it,
 /// and call [`close_outside`](fs::close_outside) then.
 ///
@@ -169,6 +212,8 @@ macro_rules! export_app {
 ///                 OutsideState::Asking => "waiting for your answer",
 ///                 OutsideState::NotOpened => "not opened",
 ///                 OutsideState::Open => "open in another program",
+///                 // Or treat it as `Open`: `OutsideState::Open | OutsideState::Saving`.
+///                 OutsideState::Saving => "open in another program, and a save is coming in",
 ///                 OutsideState::Closed => "closed, and the copy is removed",
 ///                 OutsideState::NotRemoved => "closed, and the copy is still on the computer",
 ///             };
@@ -182,8 +227,9 @@ macro_rules! export_app {
 /// ```
 pub mod fs {
     pub use super::_generated::kotton::app::files::{
-        preopens, DeletedEntry, DirEntry, Directory, LeftOut, LeftOutReason, OutsideFile,
-        OutsideState, PutBackAsk, Transfer, TransferDirection, TransferOutcome, TransferState,
+        preopens, DeletedEntry, DirEntry, Directory, DriveFacts, KeeperKind, LeftOut,
+        LeftOutReason, OutsideFile, OutsideState, PutBackAsk, Transfer, TransferDirection,
+        TransferOutcome, TransferState,
     };
 
     use super::_generated::kotton::app::files::transfer_status;
@@ -202,6 +248,39 @@ pub mod fs {
 
     /// The most bytes a path may be.
     pub const PATH_MAX: usize = 4096;
+
+    /// The drives this app holds the whole of: a directory on each, with what [`drive`] says of
+    /// it. Empty if it holds none.
+    ///
+    /// A directory on a folder or a file, the file the app was opened on among them, is not a
+    /// drive and is not here. [`preopens`] has every directory the app holds.
+    ///
+    /// They come in the order the drives came to this device, so the first stays first as
+    /// drives are made. Each call gives new handles, and one taken earlier goes on being of its
+    /// drive.
+    pub fn drives() -> Vec<(Directory, DriveFacts)> {
+        whole_drives(preopens(), drive)
+    }
+
+    /// What the drive of `dir` is: the person's name for it, who keeps it, the keeper's name if
+    /// it was given one, and how many places hold all of it. `None` if `dir` is less than the
+    /// whole of its drive.
+    ///
+    /// Ask each time rather than keep the answer. A drive can be renamed, or be kept elsewhere,
+    /// and [`drives_changed`] says when.
+    pub fn drive(dir: &Directory) -> Option<DriveFacts> {
+        dir.drive()
+    }
+
+    /// The whole frame the host sends when a drive this app holds is made, renamed or removed,
+    /// or when what [`drive`] tells of one has changed.
+    pub const DRIVES_CHANGED_FRAME: &str = r#"{"kind":"kotton:drives-changed","body":null}"#;
+
+    /// Whether an `on_message` string says this app's drives have changed. If so, ask
+    /// [`drives`] again, and [`preopens`] if the app uses it.
+    pub fn drives_changed(msg: &str) -> bool {
+        msg == DRIVES_CHANGED_FRAME
+    }
 
     /// Read the whole of the file at `path`, if it is at most `at_most` bytes.
     ///
@@ -228,11 +307,11 @@ pub mod fs {
         )
     }
 
-    /// List every file deleted from the person's tree and still kept, newest first.
+    /// List every file deleted from the drive of `dir` and still kept, newest first.
     /// A file deleted, put back or let go while the pages are read can be missed or
     /// seen twice.
     ///
-    /// Answered only by a handle that reads the person's whole tree. Any other answers
+    /// Answered only by a handle that reads the whole of its drive. Any other answers
     /// `Err("permission denied: ...")`, whatever was deleted.
     ///
     /// The files are listed in pages of [`LIST_MAX`], with no cap on the whole. If the
@@ -309,8 +388,12 @@ pub mod fs {
     }
 
     /// How each file stands that this app asked to open through `dir` since it started. A
-    /// file asked for through another of its directories is told by that one. An app
+    /// file asked for through another of its directories is told by that one. One path in two
+    /// drives is two files, each told by a directory of its drive. An app
     /// is told of at most 64 in all, and the oldest that is over is dropped first.
+    ///
+    /// [`OutsideState::Saving`] is [`OutsideState::Open`] with a save coming in. An app that has
+    /// nothing to show for it treats the two alike.
     ///
     /// [`OutsideState::NotOpened`] is not [`OutsideState::Closed`]. The first says that no
     /// program was started, and `trouble` says why, in words to show the person. The second
@@ -346,6 +429,16 @@ pub mod fs {
     /// [`outside_status`] again, of each directory a file was opened through.
     pub fn outside_changed(msg: &str) -> bool {
         msg == OUTSIDE_CHANGED_FRAME
+    }
+
+    /// What [`drives`] keeps of `dirs`: each that `facts` answers for, in the order given.
+    fn whole_drives<D>(
+        dirs: Vec<D>,
+        facts: impl Fn(&D) -> Option<DriveFacts>,
+    ) -> Vec<(D, DriveFacts)> {
+        let dirs = dirs.into_iter();
+        dirs.filter_map(|dir| facts(&dir).map(|facts| (dir, facts)))
+            .collect()
     }
 
     /// The loop of [`read_all`], over `read(offset, length)`.
@@ -547,6 +640,47 @@ pub mod fs {
             }
         }
 
+        /// A file the app was opened on comes first and a granted folder can come between, and
+        /// neither answers what its drive is. Each drive keeps its own facts and its place.
+        #[test]
+        fn drives_answers_whole_drive_handles_only() {
+            let facts = |dir: &&str| {
+                let name = dir.strip_suffix(":/")?;
+                Some(DriveFacts {
+                    name: name.to_owned(),
+                    kept_by: KeeperKind::ThisDevice,
+                    keeper: None,
+                    copies: 1,
+                })
+            };
+            let held = vec!["b:/todo.md", "b:/", "c:/notes", "a:/"];
+            let got = whole_drives(held, facts).into_iter();
+            let got: Vec<_> = got.map(|(dir, facts)| (dir, facts.name)).collect();
+            assert_eq!(got, [("b:/", "b".to_owned()), ("a:/", "a".to_owned())]);
+
+            assert!(whole_drives(vec!["b:/todo.md", "c:/notes"], facts).is_empty());
+        }
+
+        /// As for a transfer's frame, and none of the three is taken for another.
+        #[test]
+        fn a_drives_frame_is_the_bytes_the_host_sends() {
+            assert!(drives_changed(
+                "{\"kind\":\"kotton:drives-changed\",\"body\":null}"
+            ));
+            assert!(!transfer_changed(DRIVES_CHANGED_FRAME));
+            assert!(!outside_changed(DRIVES_CHANGED_FRAME));
+            for other in [
+                "",
+                TRANSFER_CHANGED_FRAME,
+                OUTSIDE_CHANGED_FRAME,
+                "{\"kind\":\"kotton:drives-changed\",\"body\":1}",
+                "{\"kind\": \"kotton:drives-changed\", \"body\": null}",
+                "{\"kind\":\"kotton:drives-changed\",\"body\":null}\n",
+            ] {
+                assert!(!drives_changed(other), "{other:?}");
+            }
+        }
+
         /// As for a transfer's frame, and neither frame is taken for the other.
         #[test]
         fn an_outside_frame_is_the_bytes_the_host_sends() {
@@ -567,19 +701,23 @@ pub mod fs {
     }
 
     thread_local! {
-        /// The app's first granted root, kept because each `preopens()` call mints
+        /// The first of the app's directories, kept because each `preopens()` call mints
         /// fresh handles.
         static ROOT: RefCell<Option<Directory>> = const { RefCell::new(None) };
     }
 
-    /// Run one fallible file operation against the app's first granted root.
+    /// Run one fallible file operation against the first of the app's directories, as
+    /// [`with_root`] does.
     ///
-    /// An app that holds several roots uses [`preopens`] and says which one it means.
+    /// An app that holds several uses [`drives`] or [`preopens`] and says which one it means.
     pub fn on_root<T>(f: impl FnOnce(&Directory) -> Result<T, String>) -> Result<T, String> {
         with_root(f)?
     }
 
-    /// Run `f` against the app's first granted root, or answer `Err` if there is none.
+    /// Run `f` against the first of the app's directories, or answer `Err` if there is none.
+    ///
+    /// It is the first of [`preopens`] when this is first called and there is one, a folder or a
+    /// file among them, and stays that one until the app ends.
     pub fn with_root<R>(f: impl FnOnce(&Directory) -> R) -> Result<R, String> {
         ROOT.with(|cell| {
             let mut slot = cell.borrow_mut();
