@@ -399,6 +399,15 @@ pub mod fs {
         dir.export_copy(paths)
     }
 
+    /// The file or folder at `path`, beneath `dir`, is called `name` in the folder it is in.
+    /// Its contents are not written again.
+    ///
+    /// An `Err` is as the contract gives it: `not found`, `already exists`, or
+    /// `permission denied: ...`.
+    pub fn rename(dir: &Directory, path: &str, name: &str) -> Result<(), String> {
+        dir.rename(path, name)
+    }
+
     /// Copy the file or folder at `path`, beneath `dir`, into `folder` beneath `to`, a directory
     /// of another drive. A folder goes with everything in it.
     ///
