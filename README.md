@@ -52,7 +52,7 @@ The contract's definition lives in
 [kottonllc/kotton](https://github.com/kottonllc/kotton), beside the sandbox host. A check
 that holds this copy equal to it does not exist yet.
 
-This copy is from commit `8da34f5a9cd7b0fbe63c04400b27bf631483123e` of kottonllc/kotton.
+This copy is from commit `ac25cd8cb8222977586f9bbf6d7581f9db24376c` of kottonllc/kotton.
 
 ## Contributing
 
