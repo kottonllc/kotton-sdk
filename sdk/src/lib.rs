@@ -110,6 +110,29 @@ macro_rules! export_app {
 /// }
 /// ```
 ///
+/// An app that holds every drive to write can also list the person's drives that are not added
+/// on this device, with [`available_drives`](fs::available_drives). Such a drive has no
+/// directory, so it goes by a number until it is added.
+///
+/// ```rust,no_run
+/// use kotton_sdk::fs;
+///
+/// /// The number to ask with, and one line, for each drive that can be added.
+/// fn waiting() -> Vec<(u32, String)> {
+///     let line = |name: String, keeper: Option<String>| match keeper {
+///         Some(keeper) => format!("{name}: by {keeper}"),
+///         None => name,
+///     };
+///     let waiting = fs::available_drives().into_iter();
+///     waiting.map(|w| (w.drive, line(w.name, w.keeper))).collect()
+/// }
+///
+/// // Called as the person clicks one of those lines.
+/// fn clicked(drive: u32) -> Result<(), String> {
+///     fs::ask_add_drive(drive)
+/// }
+/// ```
+///
 /// # Deleted files
 ///
 /// A deleted file is kept for thirty days, and so is one that
@@ -260,8 +283,8 @@ macro_rules! export_app {
 /// ```
 pub mod fs {
     pub use super::_generated::kotton::app::files::{
-        preopens, DeletedEntry, DirEntry, Directory, DriveFacts, KeeperKind, LeftOut,
-        LeftOutReason, OutsideFile, OutsideState, PutBackAsk, Transfer, TransferDirection,
+        preopens, AvailableDrive, DeletedEntry, DirEntry, Directory, DriveFacts, KeeperKind,
+        LeftOut, LeftOutReason, OutsideFile, OutsideState, PutBackAsk, Transfer, TransferDirection,
         TransferOutcome, TransferState,
     };
 
@@ -306,11 +329,12 @@ pub mod fs {
     }
 
     /// The whole frame the host sends when a drive this app holds is made, renamed or removed,
-    /// or when what [`drive`] tells of one has changed.
+    /// when what [`drive`] tells of one has changed, or when what [`available_drives`] answers
+    /// has.
     pub const DRIVES_CHANGED_FRAME: &str = r#"{"kind":"kotton:drives-changed","body":null}"#;
 
     /// Whether an `on_message` string says this app's drives have changed. If so, ask
-    /// [`drives`] again, and [`preopens`] if the app uses it.
+    /// [`drives`] again, and [`preopens`] and [`available_drives`] if the app uses them.
     pub fn drives_changed(msg: &str) -> bool {
         msg == DRIVES_CHANGED_FRAME
     }
@@ -330,9 +354,34 @@ pub mod fs {
     /// [`drives_changed`] says when a drive it holds is renamed.
     ///
     /// Served as [`ask_new_drive`] is, in answer to a click, a pointer release, or Enter or
-    /// Space, but for a handle that writes the whole of a drive this device keeps.
+    /// Space, but for a handle that writes the whole of a drive this device keeps or a host
+    /// keeps. On the card of one a host keeps the person may eject it from this device: it is
+    /// then no longer among [`drives`], and is among [`available_drives`].
     pub fn ask_drive_settings(dir: &Directory) -> Result<(), String> {
         dir.ask_drive_settings()
+    }
+
+    /// The person's drives that are not added on this device: the number [`ask_add_drive`]
+    /// takes for each, the person's name for it, who keeps it, and the keeper's name if it was
+    /// given one. The number is good for as long as this app runs.
+    ///
+    /// Empty if there are none, and for an app that does not hold every drive to write, one
+    /// that holds a single drive among them. It needs no click. [`drives_changed`] says when to
+    /// ask again.
+    pub fn available_drives() -> Vec<AvailableDrive> {
+        super::_generated::kotton::app::files::available_drives()
+    }
+
+    /// Ask Kotton to show its own card for adding a drive that [`available_drives`] named by
+    /// `drive`. The app gives nothing more: the person says on Kotton's card how much of it
+    /// this device keeps. `Ok` says only that the ask was taken. The app is told nothing of the
+    /// card, and [`drives_changed`] says when its drives have changed. A drive that is added is
+    /// among [`drives`] from then on, before its files have arrived.
+    ///
+    /// Served as [`ask_new_drive`] is, in answer to a click, a pointer release, or Enter or
+    /// Space.
+    pub fn ask_add_drive(drive: u32) -> Result<(), String> {
+        super::_generated::kotton::app::files::ask_add_drive(drive)
     }
 
     /// Read the whole of the file at `path`, if it is at most `at_most` bytes.
@@ -761,6 +810,31 @@ pub mod fs {
             assert_eq!(got, [("b:/", "b".to_owned()), ("a:/", "a".to_owned())]);
 
             assert!(whole_drives(vec!["b:/todo.md", "c:/notes"], facts).is_empty());
+        }
+
+        /// A drive that is not added is told by a number, not by a directory, and that number is
+        /// what the ask takes. Nothing else is told of it.
+        #[test]
+        fn an_available_drive_is_a_number_a_name_and_its_keeper() {
+            let _: fn() -> Vec<AvailableDrive> = available_drives;
+            let _: fn(u32) -> Result<(), String> = ask_add_drive;
+            let one = AvailableDrive {
+                drive: 7,
+                name: "Photos".to_owned(),
+                kept_by: KeeperKind::Host,
+                keeper: Some("Harbor".to_owned()),
+            };
+            // Names every field, so one that is added does not compile until it is looked at.
+            let AvailableDrive {
+                drive,
+                name,
+                kept_by,
+                keeper,
+            } = one;
+            let (drive, name, keeper): (u32, String, Option<String>) = (drive, name, keeper);
+            assert_eq!((drive, name.as_str()), (7, "Photos"));
+            assert!(matches!(kept_by, KeeperKind::Host));
+            assert_eq!(keeper.as_deref(), Some("Harbor"));
         }
 
         /// As for a transfer's frame, and none of the three is taken for another.
